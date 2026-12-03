@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 APP_NAME = "AI Plays Mario — Moondream"
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_MODEL = "moondream:latest"
+RELEASE_FRAMES = 3  # Briefly release every controller button between AI decisions.
 
 ACTIONS = [
     [], ["right"], ["right", "A"], ["right", "B"],
@@ -240,6 +241,10 @@ class EmulatorWorker:
                     f"({inference_seconds:.2f}s inference)"
                 )
                 frame = self.advance(ACTION_INDEX[action_name], frame_count)
+                # SMB jump is edge/hold sensitive: release all buttons briefly so a
+                # consecutive jump action can trigger another jump.
+                if not self.stop_event.is_set():
+                    frame = self.advance(ACTION_INDEX["NOOP"], RELEASE_FRAMES)
                 self.emit("frame", frame)
                 if self.settings["delay"] > 0:
                     self.stop_event.wait(self.settings["delay"])
