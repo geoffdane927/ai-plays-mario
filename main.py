@@ -167,9 +167,25 @@ class EmulatorWorker:
         for _ in range(frames):
             if self.stop_event.is_set():
                 break
-            frame, reward, terminated, truncated, info = self.env.step(action_index)
+            step_result = self.env.step(action_index)
+            # nes-py commonly uses the classic Gym 4-item API, while newer
+            # wrappers may expose Gymnasium's 5-item API.
+            if not isinstance(step_result, tuple):
+                raise RuntimeError(
+                    f"Unexpected emulator step result: {type(step_result).__name__}"
+                )
+            if len(step_result) == 5:
+                frame, reward, terminated, truncated, info = step_result
+                episode_done = bool(terminated or truncated)
+            elif len(step_result) == 4:
+                frame, reward, done, info = step_result
+                episode_done = bool(done)
+            else:
+                raise RuntimeError(
+                    f"Unexpected emulator step result length: {len(step_result)}"
+                )
             self.record_frame(frame)
-            if terminated or truncated:
+            if episode_done:
                 self.log("Episode ended; resetting the emulator.")
                 reset_result = self.env.reset()
                 frame = reset_result[0] if isinstance(reset_result, tuple) else reset_result
@@ -274,7 +290,10 @@ class EmulatorWorker:
                     self.stop_event.wait(self.settings["delay"])
 
         except Exception as exc:
+            import traceback
             self.log("ERROR: " + str(exc))
+            for line in traceback.format_exc().strip().splitlines()[-8:]:
+                self.log("  " + line)
             self.emit("status", "Stopped because of an error")
         finally:
             if self.env is not None:
