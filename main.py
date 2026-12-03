@@ -87,12 +87,16 @@ class OllamaClient:
 
 
 class EmulatorWorker:
-    def __init__(self, events, stop_event, settings, rom_path):
+    def __init__(self, events, stop_event, override_queue, settings, rom_path):
         self.events = events
         self.stop_event = stop_event
+        self.override_queue = override_queue
         self.settings = settings
         self.rom_path = rom_path
         self.env = None
+        self.recorded_frames = []
+        self.recording_started = time.time()
+        self.last_override = None
         self.client = OllamaClient(
             settings["ollama_url"], settings["model"], settings["timeout"]
         )
@@ -105,6 +109,15 @@ class EmulatorWorker:
     def log(self, message):
         self.emit("log", message)
 
+    def record_frame(self, frame):
+        # Store compact indexed frames so long sessions use less RAM.
+        image = Image.fromarray(frame).convert("RGB")
+        if image.size != (256, 240):
+            raise RuntimeError(f"Unexpected recorded frame size {image.size}; expected 256x240.")
+        self.recorded_frames.append(
+            image.quantize(colors=128, method=Image.Quantize.FASTOCTREE)
+        )
+
     def load_emulator(self):
         from nes_py.nes_env import NESEnv
         from nes_py.wrappers import JoypadSpace
@@ -112,7 +125,19 @@ class EmulatorWorker:
         base_env = NESEnv(self.rom_path, render_mode="rgb_array")
         self.env = JoypadSpace(base_env, ACTIONS)
         reset_result = self.env.reset()
-        return reset_result[0] if isinstance(reset_result, tuple) else reset_result
+        frame = reset_result[0] if isinstance(reset_result, tuple) else reset_result
+        self.record_frame(frame)
+        return frame
+
+    def take_override(self):
+        # Keep only the newest button press if several arrive between AI turns.
+        latest = None
+        while True:
+            try:
+                latest = self.override_queue.get_nowait()
+            except queue.Empty:
+                break
+        return latest
 
     def advance(self, action_index, frames):
         frame = None
@@ -120,12 +145,40 @@ class EmulatorWorker:
             if self.stop_event.is_set():
                 break
             frame, reward, terminated, truncated, info = self.env.step(action_index)
+            self.record_frame(frame)
             if terminated or truncated:
                 self.log("Episode ended; resetting the emulator.")
                 reset_result = self.env.reset()
                 frame = reset_result[0] if isinstance(reset_result, tuple) else reset_result
+                self.record_frame(frame)
                 break
         return frame if frame is not None else self.env.render()
+
+    def save_recording(self):
+        if not self.recorded_frames:
+            self.log("No emulator frames were recorded; no GIF was created.")
+            return
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(self.recording_started))
+        output = Path(self.rom_path).resolve().parent / f"Mario_AI_recording_{stamp}.gif"
+        try:
+            first, *rest = self.recorded_frames
+            first.save(
+                output,
+                format="GIF",
+                save_all=True,
+                append_images=rest,
+                duration=20,
+                loop=0,
+                optimize=False,
+                disposal=2,
+            )
+            self.log(
+                f"Saved {len(self.recorded_frames):,} recorded frames "
+                f"({len(self.recorded_frames) / 50:.1f}s at 50 GIF fps): {output}"
+            )
+            self.emit("recording_saved", str(output))
+        except Exception as exc:
+            self.log(f"Could not save GIF recording: {exc}")
 
     def run(self):
         try:
@@ -158,6 +211,12 @@ class EmulatorWorker:
                 if action_name not in ACTION_INDEX:
                     self.log(f"Unknown action {action_name!r}; using NOOP.")
                     action_name = "NOOP"
+                override = self.take_override()
+                if override is not None:
+                    action_name = override
+                    self.last_override = action_name
+                    self.log(f"MANUAL OVERRIDE: {action_name} (replacing AI choice).")
+                    self.emit("status", f"Manual override queued: {action_name}")
                 try:
                     frame_count = int(result.get("frames", self.settings["default_frames"]))
                 except (TypeError, ValueError):
@@ -194,6 +253,8 @@ class EmulatorWorker:
                     self.env.close()
                 except Exception:
                     pass
+            self.emit("status", "Saving GIF recording…")
+            self.save_recording()
             self.emit("finished", None)
 
 
@@ -204,6 +265,7 @@ class MarioApp:
         self.root.geometry("920x720")
         self.root.minsize(800, 640)
         self.events = queue.Queue()
+        self.override_queue = queue.Queue()
         self.stop_event = threading.Event()
         self.worker_thread = None
         self.rom_path = None
@@ -252,10 +314,23 @@ class MarioApp:
         buttons.pack(fill="x", pady=7)
         self.start_button = ttk.Button(buttons, text="Start AI", command=self.start_ai)
         self.start_button.pack(side="left")
-        self.stop_button = ttk.Button(buttons, text="Stop", command=self.stop_ai, state="disabled")
+        self.stop_button = ttk.Button(buttons, text="Stop + Save GIF", command=self.stop_ai, state="disabled")
         self.stop_button.pack(side="left", padx=7)
         ttk.Button(buttons, text="Test Ollama", command=self.test_ollama).pack(side="left")
         ttk.Label(buttons, textvariable=self.status_var, foreground="#245b91").pack(side="left", padx=14)
+
+        manual = ttk.LabelFrame(outer, text="Manual action override · applies after the current AI request", padding=7)
+        manual.pack(fill="x", pady=(0, 7))
+        self.override_buttons = []
+        for label, action in [
+            ("START", "START"), ("RIGHT", "RIGHT"), ("RIGHT + JUMP", "RIGHT_JUMP"),
+            ("RIGHT + RUN", "RIGHT_RUN"), ("RIGHT + JUMP + RUN", "RIGHT_JUMP_RUN"),
+            ("LEFT", "LEFT"), ("JUMP", "JUMP"), ("RUN", "RUN"), ("NO INPUT", "NOOP"),
+        ]:
+            button = ttk.Button(manual, text=label,
+                                command=lambda a=action: self.queue_override(a))
+            button.pack(side="left", padx=2, pady=2)
+            self.override_buttons.append(button)
 
         body = ttk.Frame(outer)
         body.pack(fill="both", expand=True, pady=(5, 0))
@@ -273,7 +348,7 @@ class MarioApp:
         self.info_section(info, "Performance", self.speed_var)
         ttk.Label(
             info,
-            text="The preview is enlarged for readability. AI receives the original 256×240 PNG.",
+            text="AI receives native 256×240 PNG frames. Manual overrides are applied after the current Ollama request.",
             wraplength=225, foreground="#666"
         ).pack(anchor="w", pady=(18, 0))
 
@@ -352,17 +427,34 @@ class MarioApp:
             messagebox.showerror("Invalid settings", str(exc))
             return
         self.stop_event.clear()
-        worker = EmulatorWorker(self.events, self.stop_event, settings, self.rom_path)
+        while not self.override_queue.empty():
+            try:
+                self.override_queue.get_nowait()
+            except queue.Empty:
+                break
+        worker = EmulatorWorker(
+            self.events, self.stop_event, self.override_queue, settings, self.rom_path
+        )
         self.worker_thread = threading.Thread(target=worker.run, daemon=True)
         self.worker_thread.start()
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.status_var.set("Starting…")
 
+    def queue_override(self, action):
+        if not self.worker_thread or not self.worker_thread.is_alive():
+            self.append_log("Start the emulator before sending a manual override.")
+            return
+        self.override_queue.put(action)
+        self.status_var.set(f"Manual override queued: {action}")
+        self.append_log(
+            f"Queued manual override: {action}. It takes effect after the current Ollama response."
+        )
+
     def stop_ai(self):
         self.stop_event.set()
         self.stop_button.configure(state="disabled")
-        self.status_var.set("Stopping…")
+        self.status_var.set("Stopping; recording will be saved as a GIF…")
 
     def test_ollama(self):
         try:
