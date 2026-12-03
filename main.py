@@ -26,16 +26,34 @@ ACTION_NAMES = [
 ]
 ACTION_INDEX = {name: i for i, name in enumerate(ACTION_NAMES)}
 
-SYSTEM_PROMPT = """You control the original NES game Super Mario Bros.
-Look at the supplied native-resolution screenshot and choose ONE short action.
-Return only JSON:
-{"observation":"brief visible description","goal":"immediate goal","action":"RIGHT_JUMP","frames":12}
-Allowed actions: NOOP, RIGHT, RIGHT_JUMP, RIGHT_RUN, RIGHT_JUMP_RUN, LEFT, JUMP, RUN, START.
-frames must be an integer from 4 to 24.
-RIGHT moves, RIGHT_JUMP jumps while moving, RIGHT_RUN moves faster,
-RIGHT_JUMP_RUN jumps while running. Use short actions near enemies, pipes,
-gaps, and platforms. If the title screen is visible, choose START.
-Do not invent objects that are not visible. Prefer cautious short actions.
+SYSTEM_PROMPT = """You are actively playing the original NES game Super Mario Bros.
+IMPORTANT: You MUST inspect the actual image attached to THIS request. Do not copy
+placeholder text, repeat this instruction, or assume the scene from earlier turns.
+
+Return one JSON object with exactly these keys:
+- observation: a short, specific description of what is visibly on the screen.
+- goal: what Mario should try to do next, based on the visible scene.
+- action: exactly one of NOOP, RIGHT, RIGHT_JUMP, RIGHT_RUN, RIGHT_JUMP_RUN,
+  LEFT, JUMP, RUN, START.
+- frames: an integer from 4 through 24.
+
+Action meanings:
+NOOP = release all buttons; RIGHT = walk right; RIGHT_JUMP = move right and jump;
+RIGHT_RUN = move right while running; RIGHT_JUMP_RUN = run right and jump;
+LEFT = move left; JUMP = jump in place; RUN = run in place; START = press Start.
+
+Gameplay guidance:
+- On the title screen, use START.
+- On a clear, safe stretch of ground, usually use RIGHT or RIGHT_RUN, not jump.
+- Jump only when the screenshot shows a reason, such as an approaching enemy,
+  gap, pipe, or block that must be cleared.
+- If Mario is already airborne, do not keep issuing jump; use RIGHT or NOOP.
+- Choose a fresh action from the current screenshot, not by blindly repeating
+  the previous action. Use a short frame count when danger is close.
+- Describe only things you can actually see. If uncertain, say so in observation.
+
+The values in observation and goal must be real descriptions, never the literal
+phrases "brief visible description" or "immediate goal". Output JSON only.
 """
 
 
@@ -84,7 +102,11 @@ class OllamaClient:
         raw = response.json().get("response", "").strip()
         if not raw:
             raise RuntimeError("Ollama returned an empty response.")
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"Ollama returned JSON that was not an object: {raw[:300]}")
+        parsed["_raw_response"] = raw
+        return parsed
 
 
 class EmulatorWorker:
@@ -208,6 +230,8 @@ class EmulatorWorker:
                 )
                 inference_seconds = time.perf_counter() - started
 
+                raw_response = result.pop("_raw_response", "")
+                self.log("Ollama raw response: " + str(raw_response)[:500])
                 action_name = str(result.get("action", "NOOP")).strip().upper()
                 if action_name not in ACTION_INDEX:
                     self.log(f"Unknown action {action_name!r}; using NOOP.")
