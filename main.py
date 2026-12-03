@@ -167,14 +167,14 @@ class EmulatorWorker:
                 format="GIF",
                 save_all=True,
                 append_images=rest,
-                duration=20,
+                duration=([20, 20, 10] * ((len(self.recorded_frames) + 2) // 3))[:len(self.recorded_frames)],
                 loop=0,
                 optimize=False,
                 disposal=2,
             )
             self.log(
                 f"Saved {len(self.recorded_frames):,} recorded frames "
-                f"({len(self.recorded_frames) / 50:.1f}s at 50 GIF fps): {output}"
+                f"({len(self.recorded_frames) / 60:.1f}s at approximately 60 GIF fps): {output}"
             )
             self.emit("recording_saved", str(output))
         except Exception as exc:
