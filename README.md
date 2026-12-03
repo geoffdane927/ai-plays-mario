@@ -56,7 +56,7 @@ Settings in the UI:
 - Frames per decision
 - Delay between decisions
 
-When you press **Stop + Save GIF**, the app saves every emulator frame captured during that session as a native-resolution animated GIF beside the selected ROM. The GIF is encoded at 50 fps (20 ms per frame). Long sessions create larger GIF files and use more memory while recording.
+When you press **Stop + Save GIF**, the app saves every emulator frame captured during that session as a native-resolution animated GIF beside the selected ROM. The GIF uses alternating 20/20/10 ms frame delays to approximate the NES 60 fps rate (GIF timing is limited to 10 ms increments). Long sessions create larger GIF files and use more memory while recording.
 
 ## Important
 
