@@ -310,8 +310,8 @@ class MarioApp:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("920x720")
-        self.root.minsize(800, 640)
+        self.root.geometry("1000x820")
+        self.root.minsize(850, 680)
         self.events = queue.Queue()
         self.override_queue = queue.Queue()
         self.stop_event = threading.Event()
@@ -402,9 +402,21 @@ class MarioApp:
 
         log_frame = ttk.LabelFrame(outer, text="Activity log", padding=6)
         log_frame.pack(fill="both", expand=True, pady=(9, 0))
-        self.log_text = tk.Text(log_frame, height=7, wrap="word", state="disabled",
-                                font=("Consolas", 9))
-        self.log_text.pack(fill="both", expand=True)
+        log_body = ttk.Frame(log_frame)
+        log_body.pack(fill="both", expand=True)
+        self.log_text = tk.Text(
+            log_body, height=10, wrap="word", state="disabled",
+            font=("Consolas", 9), undo=False
+        )
+        log_scroll = ttk.Scrollbar(log_body, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=log_scroll.set)
+        self.log_text.pack(side="left", fill="both", expand=True)
+        log_scroll.pack(side="right", fill="y")
+
+        log_controls = ttk.Frame(log_frame)
+        log_controls.pack(fill="x", pady=(4, 0))
+        ttk.Button(log_controls, text="Copy log", command=self.copy_log).pack(side="right")
+        ttk.Button(log_controls, text="Clear log", command=self.clear_log).pack(side="right", padx=(0, 6))
         ttk.Label(
             outer,
             text="Stop the AI before changing the ROM or closing the application. ROM files are not included.",
@@ -429,6 +441,17 @@ class MarioApp:
         self.log_text.configure(state="normal")
         self.log_text.insert("end", time.strftime("[%H:%M:%S] ") + message + "\n")
         self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def copy_log(self):
+        content = self.log_text.get("1.0", "end-1c")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(content)
+        self.status_var.set("Activity log copied to clipboard.")
+
+    def clear_log(self):
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
         self.log_text.configure(state="disabled")
 
     def choose_rom(self):
