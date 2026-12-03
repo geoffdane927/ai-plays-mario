@@ -16,7 +16,7 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_MODEL = "moondream:latest"
 
 ACTIONS = [
-    ["NOP"], ["right"], ["right", "A"], ["right", "B"],
+    [], ["right"], ["right", "A"], ["right", "B"],
     ["right", "A", "B"], ["left"], ["A"], ["B"], ["start"],
 ]
 ACTION_NAMES = [
