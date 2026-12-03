@@ -47,12 +47,16 @@ The largest delay will normally be Moondream inference, not emulator execution o
 
 The action selector is intentionally small: NOOP, RIGHT, RIGHT+JUMP, RIGHT+RUN, RIGHT+JUMP+RUN, LEFT, JUMP, RUN, and START. Moondream chooses one action and how many frames to hold it (clamped to a safe range).
 
+The **Manual action override** buttons let you queue a one-time controller action (especially useful for pressing START at the title screen). The override replaces the AI's next choice after the current Ollama request finishes.
+
 Settings in the UI:
 - Ollama URL (default `http://localhost:11434`)
 - Model tag (default `moondream:latest`)
 - Inference timeout
 - Frames per decision
 - Delay between decisions
+
+When you press **Stop + Save GIF**, the app saves every emulator frame captured during that session as a native-resolution animated GIF beside the selected ROM. The GIF is encoded at 50 fps (20 ms per frame). Long sessions create larger GIF files and use more memory while recording.
 
 ## Important
 
