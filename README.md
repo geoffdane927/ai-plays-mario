@@ -37,6 +37,7 @@ py -3.13 main.py
 - **Native vision input:** the screenshot is taken at exactly 256×240 RGB. Python does not upscale or downscale it before sending it to Ollama.
 - **PNG transport:** lossless PNG avoids JPEG artefacts around tiny pixel-art sprites. The preview is enlarged only for display; that enlarged preview is never sent to the model.
 - **No disk screenshots:** frames are encoded in memory and sent directly to Ollama local `/api/generate` endpoint.
+- **Button release between decisions:** after each AI action, all buttons are released for 3 emulator frames (about 50 ms). This lets a new jump press register even when two consecutive decisions both choose a jump action.
 - **Batched game frames:** Moondream chooses an action and a short frame count; the emulator advances those frames in native code before asking again.
 - **Persistent model:** requests use `keep_alive` so Ollama can keep Moondream loaded between turns.
 - **Short output:** JSON mode and a low output-token limit reduce response overhead.
